@@ -577,7 +577,7 @@ function orb(x, y, r, color, glow){
   ctx.restore();
 }
 
-// Hollow counterpart, used for the antipodes.
+// Hollow counterpart, used for a body reflected below the horizon.
 function ring(x, y, r, color, glow){
   ctx.save();
   const g = ctx.createRadialGradient(x,y,0,x,y,r*3.5);
@@ -854,8 +854,6 @@ function draw(){
   const Hmoon = wrap180(lst - moon.ra);
   const sunHz = altaz(sun.dec, Hsun, lat);
   const moonHz = altaz(moon.dec, Hmoon, lat);
-  const antiSunHz  = altaz(-sun.dec,  Hsun + 180, lat);   // where the sun is "below"
-  const antiMoonHz = altaz(-moon.dec, Hmoon + 180, lat);
 
   const size = canvas.clientWidth;
   ctx.clearRect(0,0,size,size);
@@ -888,11 +886,15 @@ function draw(){
     stroke(segs, noon ? 'rgba(255,255,255,0.26)' : 'rgba(255,255,255,0.12)', noon ? 1.2 : 1);
   }
 
-  // antipode paths first, so the real bodies' paths sit on top
-  const antiSunPath  = traceCurve(H => altaz(-sun.dec,  H, lat), -180, 180, 720);
-  const antiMoonPath = traceCurve(H => altaz(-moon.dec, H, lat), -180, 180, 720);
-  stroke(antiMoonPath.segs, SILVER(MOON_A*FADE), 1.8);
-  stroke(antiSunPath.segs,  GOLD(SUN_A*FADE), 2.2);
+  // Below the horizon a body is drawn as its reflection in the horizon — same azimuth,
+  // altitude flipped positive — not as its antipode. So it doesn't leap to the far side of
+  // the disc at sunset; it carries on in the same direction and folds back over the pole,
+  // and the reflected path meets the real one exactly at the rise and set points.
+  const mirrored = f => H => { const p = f(H); return {alt: -p.alt, az: p.az}; };
+  const sunRefl  = traceCurve(mirrored(H => altaz(sun.dec,  H, lat)), -180, 180, 720);
+  const moonRefl = traceCurve(mirrored(H => altaz(moon.dec, H, lat)), -180, 180, 720);
+  stroke(moonRefl.segs, SILVER(MOON_A*FADE), 1.8);
+  stroke(sunRefl.segs,  GOLD(SUN_A*FADE), 2.2);
 
   // sun & moon diurnal paths (circles of constant declination)
   const sunPath  = traceCurve(H => altaz(sun.dec,  H, lat), -180, 180, 720);
@@ -914,19 +916,19 @@ function draw(){
     }
   }
 
-  // bodies — each is drawn either as itself, or as its antipode once it has set
+  // bodies — solid where they really are, a hollow reflection once they have set
   if(moonHz.alt >= 0){
     const p = project(moonHz.alt, moonHz.az);
     orb(p.x, p.y, R*0.022, '#e8eef6', 'rgba(207,216,227,0.30)');
-  } else if(antiMoonHz.alt >= 0){
-    const p = project(antiMoonHz.alt, antiMoonHz.az);
+  } else {
+    const p = project(-moonHz.alt, moonHz.az);
     ring(p.x, p.y, R*0.022, SILVER(FADE), SILVER(0.14));
   }
   if(sunHz.alt >= 0){
     const p = project(sunHz.alt, sunHz.az);
     orb(p.x, p.y, R*0.026, '#ffd45e', 'rgba(255,199,74,0.42)');
-  } else if(antiSunHz.alt >= 0){
-    const p = project(antiSunHz.alt, antiSunHz.az);
+  } else {
+    const p = project(-sunHz.alt, sunHz.az);
     ring(p.x, p.y, R*0.026, GOLD(FADE), GOLD(0.20));
   }
 

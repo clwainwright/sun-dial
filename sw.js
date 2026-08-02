@@ -2,7 +2,7 @@
 // calls of its own, so once these files are cached it runs entirely offline.
 //
 // Bump CACHE whenever you change index.html — the old cache is dropped on activate.
-const CACHE = 'sundial-v3';
+const CACHE = 'sundial-v4';
 const ASSETS = [
   './',
   './index.html',
