@@ -2,8 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Sun Dial — sky path visualizer</title>
+<meta name="description" content="The sun and moon's path across the sky, on an equal-area projection with a solar clock.">
+<meta name="theme-color" content="#0b0d12">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sun Dial">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root{
     --bg:#0b0d12;
@@ -13,6 +21,7 @@
     --dim:#8d97a8;
     --gold:#ffc74a;
     --silver:#cfd8e3;
+    --serif:'Hoefler Text','Baskerville','Palatino','Iowan Old Style',Georgia,serif;
   }
   *{box-sizing:border-box}
   html,body{height:100%}
@@ -20,10 +29,15 @@
     margin:0;background:var(--bg);color:var(--text);
     font:13px/1.45 ui-sans-serif,-apple-system,"SF Pro Text",Segoe UI,Roboto,sans-serif;
     display:flex;flex-direction:column;
+    -webkit-text-size-adjust:100%;
+    overscroll-behavior:none;                 /* no rubber-banding when installed */
   }
   header{
     display:flex;flex-wrap:wrap;gap:14px 20px;align-items:flex-end;
     padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);
+    padding-top:calc(10px + env(safe-area-inset-top));
+    padding-left:calc(16px + env(safe-area-inset-left));
+    padding-right:calc(16px + env(safe-area-inset-right));
   }
   .field{display:flex;flex-direction:column;gap:4px}
   .field label{font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
@@ -41,23 +55,52 @@
   button:hover{border-color:#46516a}
   button.on{background:var(--gold);border-color:var(--gold);color:#1a1406;font-weight:600}
   main{flex:1;display:flex;min-height:0}
-  #stage{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;padding:8px}
+  #stage{
+    flex:1;min-width:0;padding:8px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  }
   canvas{display:block}
+  #clock{
+    font-family:var(--serif);text-align:center;line-height:1.25;
+    font-variant-numeric:tabular-nums;
+  }
+  #clock .date{font-size:13px;color:var(--dim);letter-spacing:.02em}
+  #clock .time{font-size:20px;color:var(--text)}
   aside{
     width:260px;flex:none;border-left:1px solid var(--line);background:var(--panel);
     padding:14px 16px;overflow:auto;
   }
   aside h2{
     font-size:10px;letter-spacing:.11em;text-transform:uppercase;color:var(--dim);
-    margin:18px 0 7px;font-weight:600;
+    margin:0 0 7px;font-weight:600;
   }
-  aside h2:first-child{margin-top:0}
+  aside section + section{margin-top:18px}
   .row{display:flex;justify-content:space-between;gap:10px;padding:2px 0}
   .row span:last-child{font-variant-numeric:tabular-nums}
   .k{color:var(--dim)}
   .sun .k{color:#a68a4d}
   .moon .k{color:#8e98a6}
   .tz{color:var(--dim);font-size:11px;margin-top:10px}
+
+  /* --- phones: no controls, dial edge to edge, readout beneath ----------------------- */
+  @media (max-width: 780px){
+    header{display:none}
+    main{flex-direction:column;padding-top:env(safe-area-inset-top)}
+    /* the dial takes the slack; the readout is only as tall as its contents */
+    #stage{flex:1 1 auto;min-height:0;width:100%;padding:5px;gap:8px}
+    aside{
+      width:auto;flex:0 0 auto;border-left:none;border-top:1px solid var(--line);
+      padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+      display:grid;grid-template-columns:1fr 1fr;gap:16px 22px;align-content:start;
+    }
+    aside section + section{margin-top:0}
+    .tz{display:none}
+  }
+  @media (max-width: 780px) and (orientation: landscape){
+    main{flex-direction:row}
+    #stage{flex:1;width:auto}
+    aside{flex:0 0 240px;border-top:none;border-left:1px solid var(--line);display:block}
+  }
 </style>
 </head>
 <body>
@@ -96,31 +139,40 @@
 </header>
 
 <main>
-  <div id="stage"><canvas id="sky"></canvas></div>
+  <div id="stage">
+    <canvas id="sky"></canvas>
+    <div id="clock"><div class="date">—</div><div class="time">—</div></div>
+  </div>
   <aside>
-    <h2>Sun</h2>
-    <div class="sun">
-      <div class="row"><span class="k">Altitude</span><span id="s-alt">—</span></div>
-      <div class="row"><span class="k">Azimuth</span><span id="s-az">—</span></div>
-      <div class="row"><span class="k">Declination</span><span id="s-dec">—</span></div>
-      <div class="row"><span class="k">Right ascension</span><span id="s-ra">—</span></div>
-      <div class="row"><span class="k">Solar time</span><span id="s-time">—</span></div>
-    </div>
-    <h2>Moon</h2>
-    <div class="moon">
-      <div class="row"><span class="k">Altitude</span><span id="m-alt">—</span></div>
-      <div class="row"><span class="k">Azimuth</span><span id="m-az">—</span></div>
-      <div class="row"><span class="k">Declination</span><span id="m-dec">—</span></div>
-      <div class="row"><span class="k">Phase</span><span id="m-phase">—</span></div>
-      <div class="row"><span class="k">Illuminated</span><span id="m-illum">—</span></div>
-    </div>
-    <h2>Day</h2>
-    <div>
-      <div class="row"><span class="k">Sunrise</span><span id="d-rise">—</span></div>
-      <div class="row"><span class="k">Solar noon</span><span id="d-noon">—</span></div>
-      <div class="row"><span class="k">Sunset</span><span id="d-set">—</span></div>
-      <div class="row"><span class="k">Day length</span><span id="d-len">—</span></div>
-    </div>
+    <section>
+      <h2>Sun</h2>
+      <div class="sun">
+        <div class="row"><span class="k">Altitude</span><span id="s-alt">—</span></div>
+        <div class="row"><span class="k">Azimuth</span><span id="s-az">—</span></div>
+        <div class="row"><span class="k">Declination</span><span id="s-dec">—</span></div>
+        <div class="row"><span class="k">Right ascension</span><span id="s-ra">—</span></div>
+        <div class="row"><span class="k">Solar time</span><span id="s-time">—</span></div>
+      </div>
+    </section>
+    <section>
+      <h2>Moon</h2>
+      <div class="moon">
+        <div class="row"><span class="k">Altitude</span><span id="m-alt">—</span></div>
+        <div class="row"><span class="k">Azimuth</span><span id="m-az">—</span></div>
+        <div class="row"><span class="k">Declination</span><span id="m-dec">—</span></div>
+        <div class="row"><span class="k">Phase</span><span id="m-phase">—</span></div>
+        <div class="row"><span class="k">Illuminated</span><span id="m-illum">—</span></div>
+      </div>
+    </section>
+    <section>
+      <h2>Day</h2>
+      <div>
+        <div class="row"><span class="k">Sunrise</span><span id="d-rise">—</span></div>
+        <div class="row"><span class="k">Solar noon</span><span id="d-noon">—</span></div>
+        <div class="row"><span class="k">Sunset</span><span id="d-set">—</span></div>
+        <div class="row"><span class="k">Day length</span><span id="d-len">—</span></div>
+      </div>
+    </section>
     <div class="tz" id="tzname"></div>
   </aside>
 </main>
@@ -416,15 +468,32 @@ $('now').onclick = ()=>{ simMs = Date.now(); };
 document.querySelectorAll('[data-step]').forEach(b=>{
   b.onclick = ()=>{ simMs += (+b.dataset.step)*1000; };
 });
-$('lat').addEventListener('input', e=>{ const v=+e.target.value; if(!isNaN(v)) lat = Math.max(-89.9,Math.min(89.9,v)); });
-$('lon').addEventListener('input', e=>{ const v=+e.target.value; if(!isNaN(v)) lon = v; });
-$('geo').onclick = ()=>{
+$('lat').addEventListener('input', e=>{ const v=+e.target.value; if(!isNaN(v)) lat = Math.max(-89.9,Math.min(89.9,v)); remember(); });
+$('lon').addEventListener('input', e=>{ const v=+e.target.value; if(!isNaN(v)) lon = v; remember(); });
+
+// The phone layout has no controls, so the place has to come from somewhere else: the last
+// one used, or the device. Stored either way, so a launch offline still knows where it is.
+function remember(){
+  try{ localStorage.setItem('sundial.at', lat.toFixed(4) + ',' + lon.toFixed(4)); }catch(e){}
+}
+function setPlace(la, lo){
+  lat = la; lon = lo;
+  $('lat').value = lat.toFixed(2); $('lon').value = lon.toFixed(2);
+  remember();
+}
+function locate(onError){
   if(!navigator.geolocation) return;
-  navigator.geolocation.getCurrentPosition(p=>{
-    lat = p.coords.latitude; lon = p.coords.longitude;
-    $('lat').value = lat.toFixed(2); $('lon').value = lon.toFixed(2);
-  }, err=>alert('Geolocation unavailable: '+err.message));
-};
+  navigator.geolocation.getCurrentPosition(
+    p => setPlace(p.coords.latitude, p.coords.longitude),
+    onError, {maximumAge: 600000, timeout: 15000});
+}
+$('geo').onclick = () => locate(err => alert('Geolocation unavailable: ' + err.message));
+
+try{
+  const at = (localStorage.getItem('sundial.at')||'').split(',').map(Number);
+  if(at.length === 2 && at.every(isFinite)) setPlace(at[0], at[1]);
+  else if(window.matchMedia(COMPACT_Q).matches) locate();
+}catch(e){}
 $('tzname').textContent = 'Clock times shown in ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // ---------------------------------------------------------------- projection
@@ -433,6 +502,9 @@ $('tzname').textContent = 'Clock times shown in ' + Intl.DateTimeFormat().resolv
 // Screen: north up, east left, south down, west right — the sky as you see it looking
 // up, i.e. mirrored relative to a map of the ground. The sun still rises left, sets right.
 let cx=0, cy=0, R=1, Ri=1, Ro=1, RL=1;
+// Phone layout: no controls, no labels, dial to the edges. Must match the CSS breakpoint.
+const COMPACT_Q = '(max-width: 780px)';
+let compact = false;
 const screenTheta = az => -az*D2R;          // 0 = up (north), azimuth runs anticlockwise
 function project(alt, az){
   const z = (90 - alt)*D2R;
@@ -633,16 +705,18 @@ function drawClock(dec, mdec, dRA, Hnow, sunAlt, moonAlt){
   const top = 1.15 * Math.max(...peaks, 5);
 
   // Outer band: the sky's colour at each hour of the day, so it fades through dawn around
-  // sunrise and back through dusk at sunset. Drawn as 1-degree sectors, each overlapping its
-  // neighbour slightly — the fills are opaque, so the overlap hides the seams.
+  // sunrise and back through dusk at sunset. Drawn as sectors, each overlapping its
+  // neighbour slightly — the fills are opaque, so the overlap hides the seams. One degree
+  // each on a desktop-sized dial, two on a phone, where the difference is sub-pixel anyway.
   const zero = (Ri + Ro)/2;
-  for(let i=0;i<360;i++){
-    const H = -180 + i;
+  const nSec = Ro > 190 ? 360 : 180, dw = 360/nSec;
+  for(let i=0;i<nSec;i++){
+    const H = -180 + i*dw;
     ctx.beginPath();
-    ctx.arc(cx,cy,Ro,   (H-90-0.4)*D2R, (H-90+1.4)*D2R, false);
-    ctx.arc(cx,cy,zero, (H-90+1.4)*D2R, (H-90-0.4)*D2R, true);
+    ctx.arc(cx,cy,Ro,   (H-90-0.4)*D2R, (H-90+dw+0.4)*D2R, false);
+    ctx.arc(cx,cy,zero, (H-90+dw+0.4)*D2R, (H-90-0.4)*D2R, true);
     ctx.closePath();
-    ctx.fillStyle = rgb(skyTint(sunAltAt(H + 0.5)).outer);
+    ctx.fillStyle = rgb(skyTint(sunAltAt(H + dw/2)).outer);
     ctx.fill();
   }
   ctx.beginPath();
@@ -662,15 +736,18 @@ function drawClock(dec, mdec, dRA, Hnow, sunAlt, moonAlt){
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
 
   // radial half-extent of each numeral's own box, and how far the widest would overrun the
-  // canvas; every label then shifts inward by that much, so the padding stays uniform
+  // canvas; every label then shifts inward by that much, so the padding stays uniform.
+  // Compact mode has no numerals, so the spokes carry the hours on their own.
   const half = [];
   let overrun = 0;
-  for(let k=0;k<24;k++){
-    const th = (k-12)*15*D2R;
-    const m = ctx.measureText(HOUR_LABEL(k));
-    const halfH = ((m.actualBoundingBoxAscent||5) + (m.actualBoundingBoxDescent||0))/2;
-    half[k] = Math.abs(Math.sin(th))*m.width/2 + Math.abs(Math.cos(th))*halfH;
-    overrun = Math.max(overrun, RL + 2*half[k] - (cx - 4));
+  if(!compact){
+    for(let k=0;k<24;k++){
+      const th = (k-12)*15*D2R;
+      const m = ctx.measureText(HOUR_LABEL(k));
+      const halfH = ((m.actualBoundingBoxAscent||5) + (m.actualBoundingBoxDescent||0))/2;
+      half[k] = Math.abs(Math.sin(th))*m.width/2 + Math.abs(Math.cos(th))*halfH;
+      overrun = Math.max(overrun, RL + 2*half[k] - (cx - 4));
+    }
   }
   const rl = RL - Math.max(0, overrun);
 
@@ -678,12 +755,14 @@ function drawClock(dec, mdec, dRA, Hnow, sunAlt, moonAlt){
     const th = (k-12)*15*D2R;
     const s = Math.sin(th), c = Math.cos(th);
     const major = (k % 6 === 0);
-    ctx.strokeStyle = major ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.07)';
+    const tick = compact ? 0 : (major ? 6 : 3);
+    ctx.strokeStyle = major ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.15)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(cx + Ri*s, cy - Ri*c);
-    ctx.lineTo(cx + (Ro + (major?6:3))*s, cy - (Ro + (major?6:3))*c);
+    ctx.lineTo(cx + (Ro + tick)*s, cy - (Ro + tick)*c);
     ctx.stroke();
+    if(compact) continue;
     const lr = rl + half[k];
     ctx.fillStyle = major ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.42)';
     ctx.fillText(HOUR_LABEL(k), cx + lr*s, cy - lr*c);
@@ -719,15 +798,26 @@ function drawClock(dec, mdec, dRA, Hnow, sunAlt, moonAlt){
 // ---------------------------------------------------------------- draw
 function resize(){
   const stage = $('stage');
-  const size = Math.max(200, Math.min(stage.clientWidth, stage.clientHeight) - 16);
+  const cs = getComputedStyle(stage);
+  const pad = parseFloat(cs.paddingLeft) || 0;
+  const below = $('clock').offsetHeight + (parseFloat(cs.rowGap) || 0);
+  compact = window.matchMedia(COMPACT_Q).matches;
+  // On a phone the dial is width-driven and the column simply grows; on a desktop it has to
+  // fit the height it was given, minus the caption underneath.
+  const size = Math.max(200, Math.min(
+    stage.clientWidth - 2*pad,
+    compact ? window.innerHeight*0.72 - below : stage.clientHeight - 2*pad - below));
   const dpr = window.devicePixelRatio || 1;
   canvas.width = size*dpr; canvas.height = size*dpr;
   canvas.style.width = canvas.style.height = size + 'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
   cx = cy = size/2;
-  R  = size*0.303;   // horizon of the sky map
-  Ri = size*0.316;   // clock annulus, inner edge  — solar altitude -top
-  Ro = size*0.425;   // clock annulus, outer edge  — solar altitude +top
+  // Phone layout drops every label, which frees the margin they needed: the same design,
+  // scaled up by 1.158 so the ring runs nearly to the edge of the canvas.
+  const f = compact ? 1.158 : 1;
+  R  = size*0.303*f;      // horizon of the sky map
+  Ri = size*0.316*f;      // clock annulus, inner edge  — solar altitude -top
+  Ro = size*0.425*f;      // clock annulus, outer edge  — solar altitude +top
   RL = Ro + size*0.016;   // where the *nearest edge* of an hour numeral sits
 }
 window.addEventListener('resize', resize);
@@ -799,11 +889,13 @@ function draw(){
   ctx.beginPath(); ctx.arc(cx,cy,R,0, TAU); ctx.stroke();
 
   // cardinal points, tucked just inside the horizon now that the clock owns the outside
-  ctx.font = '12px ' + SERIF;
-  ctx.fillStyle = 'rgba(255,255,255,0.5)';
-  for(const [name,az] of [['N',0],['E',90],['S',180],['W',270]]){
-    const th = screenTheta(az), lr = R - 15;
-    ctx.fillText(name, cx + lr*Math.sin(th), cy - lr*Math.cos(th));
+  if(!compact){
+    ctx.font = '12px ' + SERIF;
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    for(const [name,az] of [['N',0],['E',90],['S',180],['W',270]]){
+      const th = screenTheta(az), lr = R - 15;
+      ctx.fillText(name, cx + lr*Math.sin(th), cy - lr*Math.cos(th));
+    }
   }
 
   // bodies — each is drawn either as itself, or as its antipode once it has set
@@ -824,8 +916,22 @@ function draw(){
 
   drawClock(sun.dec, moon.dec, moon.ra - sun.ra, Hsun, sunHz.alt, moonHz.alt);
 
+  updateCaption(date);
   updateReadout(date, jd, sun, moon, sunHz, moonHz, Hsun);
   if(document.activeElement !== $('when')) $('when').value = toInput(date);
+}
+
+// ---------------------------------------------------------------- caption
+// Local clock time under the dial — the wall clock, not solar time. Written only when the
+// rendered string actually changes, so it isn't touching the DOM sixty times a second.
+const DATE_FMT = new Intl.DateTimeFormat(undefined, {month:'long', day:'numeric', year:'numeric'});
+const TIME_FMT = new Intl.DateTimeFormat(undefined, {hour:'numeric', minute:'2-digit'});
+const capEls = {date: document.querySelector('#clock .date'), time: document.querySelector('#clock .time')};
+const capLast = {date: '', time: ''};
+function updateCaption(d){
+  const date = DATE_FMT.format(d), time = TIME_FMT.format(d);
+  if(date !== capLast.date){ capEls.date.textContent = capLast.date = date; }
+  if(time !== capLast.time){ capEls.time.textContent = capLast.time = time; }
 }
 
 // ---------------------------------------------------------------- readout
@@ -879,6 +985,22 @@ function frame(now){
 }
 resize();
 requestAnimationFrame(frame);
+
+// Re-fit after an orientation change or when iOS shows/hides its browser chrome.
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+if(window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+
+// Animation frames stop while the app is backgrounded, so a clock running at real time
+// would come back stale. Catch it up on return.
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden && speed === 1){ simMs = Date.now(); last = performance.now(); }
+});
+
+// Offline support once installed. Needs a secure context, so it no-ops on file://.
+if('serviceWorker' in navigator &&
+   (location.protocol === 'https:' || location.hostname === 'localhost')){
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+}
 </script>
 </body>
 </html>
