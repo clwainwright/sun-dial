@@ -31,6 +31,7 @@
     display:flex;flex-direction:column;
     -webkit-text-size-adjust:100%;
     overscroll-behavior:none;                 /* no rubber-banding when installed */
+    overflow-x:hidden;                        /* nothing may widen the page under the dial */
   }
   header{
     display:flex;flex-wrap:wrap;gap:14px 20px;align-items:flex-end;
@@ -90,9 +91,16 @@
     #stage{flex:1 1 auto;min-height:0;width:100%;padding:5px;gap:8px}
     aside{
       width:auto;flex:0 0 auto;border-left:none;border-top:1px solid var(--line);
-      padding:12px 16px calc(12px + env(safe-area-inset-bottom));
-      display:grid;grid-template-columns:1fr 1fr;gap:16px 22px;align-content:start;
+      /* generous above, so the time isn't crowded by the border; tight below, where the
+         home-indicator inset already supplies most of the clearance */
+      padding:20px 16px calc(4px + env(safe-area-inset-bottom));
+      /* minmax(0,…) so a long value like "Waning gibbous" can't force the grid — and with it
+         the page, and with that the canvas — wider than the viewport */
+      display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+      gap:16px 22px;align-content:start;
     }
+    aside section, .row{min-width:0}
+    .row span:last-child{white-space:nowrap}
     aside section + section{margin-top:0}
     .tz{display:none}
   }
@@ -802,11 +810,19 @@ function resize(){
   const pad = parseFloat(cs.paddingLeft) || 0;
   const below = $('clock').offsetHeight + (parseFloat(cs.rowGap) || 0);
   compact = window.matchMedia(COMPACT_Q).matches;
-  // On a phone the dial is width-driven and the column simply grows; on a desktop it has to
-  // fit the height it was given, minus the caption underneath.
-  const size = Math.max(200, Math.min(
-    stage.clientWidth - 2*pad,
-    compact ? window.innerHeight*0.72 - below : stage.clientHeight - 2*pad - below));
+
+  // Height available for the dial. When the readout sits *below* the stage, the stage's own
+  // height is flex-derived and would depend on the canvas we are about to size — so measure
+  // the column and subtract the panel, whose height is content-driven and independent of us.
+  const main = document.querySelector('main'), panel = document.querySelector('aside');
+  const stacked = getComputedStyle(main).flexDirection === 'column';
+  const room = stacked
+    ? main.clientHeight - (parseFloat(getComputedStyle(main).paddingTop) || 0) - panel.offsetHeight
+    : stage.clientHeight;
+  // Clamp against the viewport too: if anything below ever widens the page, the dial must
+  // not follow it off-screen.
+  const wide = Math.min(stage.clientWidth, document.documentElement.clientWidth);
+  const size = Math.max(200, Math.min(wide - 2*pad, room - 2*pad - below));
   const dpr = window.devicePixelRatio || 1;
   canvas.width = size*dpr; canvas.height = size*dpr;
   canvas.style.width = canvas.style.height = size + 'px';
