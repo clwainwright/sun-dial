@@ -127,7 +127,7 @@
 
 <script>
 // ---------------------------------------------------------------- astronomy
-const D2R = Math.PI/180, R2D = 180/Math.PI;
+const D2R = Math.PI/180, R2D = 180/Math.PI, TAU = Math.PI*2;
 const norm360 = a => ((a % 360) + 360) % 360;
 const wrap180 = a => norm360(a + 180) - 180;
 
@@ -432,7 +432,7 @@ $('tzname').textContent = 'Clock times shown in ' + Intl.DateTimeFormat().resolv
 // Zenith distance z -> radius sin(z/2)/sin(45°); the horizon (z=90°) lands at r=1.
 // Screen: north up, east left, south down, west right — the sky as you see it looking
 // up, i.e. mirrored relative to a map of the ground. The sun still rises left, sets right.
-let cx=0, cy=0, R=1;
+let cx=0, cy=0, R=1, Ri=1, Ro=1, RL=1;
 const screenTheta = az => -az*D2R;          // 0 = up (north), azimuth runs anticlockwise
 function project(alt, az){
   const z = (90 - alt)*D2R;
@@ -466,6 +466,11 @@ function traceCurve(f, t0, t1, n){
   return {segs, crossings};
 }
 
+// One palette for both views: a body below the horizon is the same colour at half opacity.
+const GOLD   = a => `rgba(255,199,74,${a})`;
+const SILVER = a => `rgba(207,216,227,${a})`;
+const SUN_A = 0.85, MOON_A = 0.60, FADE = 0.4;
+
 function stroke(segs, style, width, dash){
   ctx.save();
   ctx.strokeStyle = style; ctx.lineWidth = width;
@@ -486,9 +491,9 @@ function orb(x, y, r, color, glow){
   const g = ctx.createRadialGradient(x,y,0,x,y,r*4);
   g.addColorStop(0, glow); g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(x,y,r*4,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(x,y,r*4,0, TAU); ctx.fill();
   ctx.fillStyle = color;
-  ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(x,y,r,0, TAU); ctx.fill();
   ctx.restore();
 }
 
@@ -498,9 +503,9 @@ function ring(x, y, r, color, glow){
   const g = ctx.createRadialGradient(x,y,0,x,y,r*3.5);
   g.addColorStop(0, glow); g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(x,y,r*3.5,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(x,y,r*3.5,0, TAU); ctx.fill();
   ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.6, r*0.4);
-  ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.stroke();
+  ctx.beginPath(); ctx.arc(x,y,r,0, TAU); ctx.stroke();
   ctx.restore();
 }
 
@@ -522,10 +527,192 @@ function drawStars(lst, vis){
       const g = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,rad*5);
       g.addColorStop(0, `rgba(${s.rgb},${(0.30*vis).toFixed(2)})`); g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(p.x,p.y,rad*5,0,7); ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x,p.y,rad*5,0, TAU); ctx.fill();
     }
     ctx.fillStyle = `rgba(${s.rgb},${alpha.toFixed(2)})`;
-    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, TAU); ctx.fill();
+  }
+}
+
+// --- how much light is actually in the sky -------------------------------------------
+// Horizontal illuminance from the sun, in lux, as a function of its altitude h (degrees).
+//
+//   h >= 0   E = 400 + 105000 * sin(h)^1.2
+//            105000 lx is clear-sky illuminance with the sun overhead; sin(h) is Lambert's
+//            cosine law on a horizontal surface and the 1.2 exponent stands in for
+//            atmospheric extinction, which bites as the path through the air lengthens.
+//            The 400 lx offset carries the sky's own glow through h = 0.
+//
+//   h <  0   log10(E) interpolated linearly between the standard twilight levels:
+//            h = 0: 400 lx (sunset), -6: 3.4 lx (civil), -12: 0.008 lx (nautical),
+//            -18: 0.0006 lx (astronomical — the sky's natural night-time floor).
+//
+// Twilight is not a single exponential: the sky dims ~0.35 dex/degree from sunset to civil,
+// ~0.44 through nautical, then only ~0.19 as it bottoms out, so the anchors are interpolated
+// rather than fitted to one curve.
+const TWILIGHT = [[0, 2.6021], [-6, 0.5315], [-12, -2.0969], [-18, -3.2218]];
+function sunIllum(h){
+  if(h >= 0) return 400 + 105000*Math.pow(Math.sin(h*D2R), 1.2);
+  for(let i=0;i<TWILIGHT.length-1;i++){
+    const [h1,l1] = TWILIGHT[i], [h2,l2] = TWILIGHT[i+1];
+    if(h <= h1 && h >= h2) return Math.pow(10, l1 + (l2-l1)*(h-h1)/(h2-h1));
+  }
+  return Math.pow(10, TWILIGHT[TWILIGHT.length-1][1]);
+}
+
+// Perceived brightness, 0..1. The eye responds to ratios, not differences, so this is linear
+// in log illuminance — even steps are even stops of light — running from the astronomical
+// night sky (0.0006 lx) up to a clear day with the sun overhead (105400 lx).
+const L_NIGHT = TWILIGHT[TWILIGHT.length-1][1], L_DAY = Math.log10(105400);
+function daylight(h){
+  const L = Math.log10(sunIllum(h));
+  return Math.max(0, Math.min(1, (L - L_NIGHT)/(L_DAY - L_NIGHT)));
+}
+
+// Sky tint — one source of truth for the disc and the ring, so a given hour on the ring is
+// exactly the colour the disc has at that hour.
+function skyTint(alt){
+  const t = daylight(alt);
+  const mix = (a,b) => a.map((v,i)=>Math.round(v + (b[i]-v)*t));
+  return {t, outer: mix([9,11,18],[22,42,74]), inner: mix([16,20,32],[36,66,110])};
+}
+const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+// ---------------------------------------------------------------- clock ring
+// Angle around the ring is apparent solar time: noon at the top, afternoon clockwise,
+// so it agrees with the sky map's morning-left / afternoon-right. The hour angle H in
+// degrees *is* the clock angle in degrees.
+// Altitude runs signed across the ring: -top at the inner edge, 0 halfway, +top at the outer.
+function clockXY(H, alt, top){
+  const f = Math.max(-1, Math.min(1, alt/top));
+  const rho = (Ri + Ro)/2 + f*(Ro - Ri)/2;
+  const th = H*D2R;
+  return {x: cx + rho*Math.sin(th), y: cy - rho*Math.cos(th)};
+}
+
+// One continuous closed loop per body, split at the zero circle so the part of it that is
+// below the horizon can be drawn faded. Crossings are bisected, so the two halves meet
+// exactly on the zero circle — at that body's rise and set.
+function altitudeCurve(altAt, top){
+  const above = [], below = [], N = 720;
+  let cur = null, prev = null, side = null;
+  for(let i=0;i<=N;i++){
+    const H = -180 + 360*i/N;
+    const a = altAt(H);
+    const up = a >= 0;
+    if(prev && up !== side){
+      let x = prev.H, y = H;
+      for(let k=0;k<40;k++){
+        const m = (x+y)/2;
+        ((altAt(m) >= 0) === side) ? x = m : y = m;
+      }
+      const p = clockXY((x+y)/2, 0, top);
+      cur.push(p);
+      (side ? above : below).push(cur);
+      cur = [p];
+    }
+    (cur ||= []).push(clockXY(H, a, top));
+    side = up;
+    prev = {H, a};
+  }
+  if(cur && cur.length > 1) (side ? above : below).push(cur);
+  return {above, below};
+}
+
+// dRA is the moon's right ascension minus the sun's. It sets where the moon's curve sits
+// on a clock whose angle is *solar* time: the moon transits at solar hour angle dRA, so the
+// whole moon curve creeps clockwise through the ring once per synodic month — coinciding
+// with the sun's at new moon, and sitting opposite it at full.
+function drawClock(dec, mdec, dRA, Hnow, sunAlt, moonAlt){
+  const sunAltAt   = H => altaz(dec, H, lat).alt;
+  const moonAltAt  = H => altaz(mdec, H - dRA, lat).alt;
+  // The ring spans ±top. Each body's extremes are its transit and its anti-transit, so the
+  // largest |altitude| either of them reaches today is the largest of these four, +15%.
+  const peaks = [altaz(dec,0,lat).alt, altaz(-dec,0,lat).alt,
+                 altaz(mdec,0,lat).alt, altaz(-mdec,0,lat).alt];
+  const top = 1.15 * Math.max(...peaks, 5);
+
+  // Outer band: the sky's colour at each hour of the day, so it fades through dawn around
+  // sunrise and back through dusk at sunset. Drawn as 1-degree sectors, each overlapping its
+  // neighbour slightly — the fills are opaque, so the overlap hides the seams.
+  const zero = (Ri + Ro)/2;
+  for(let i=0;i<360;i++){
+    const H = -180 + i;
+    ctx.beginPath();
+    ctx.arc(cx,cy,Ro,   (H-90-0.4)*D2R, (H-90+1.4)*D2R, false);
+    ctx.arc(cx,cy,zero, (H-90+1.4)*D2R, (H-90-0.4)*D2R, true);
+    ctx.closePath();
+    ctx.fillStyle = rgb(skyTint(sunAltAt(H + 0.5)).outer);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(cx,cy,zero,0, TAU,false);
+  ctx.arc(cx,cy,Ri,0, TAU,true);
+  // Opaque, so the ring never picks up the page background.
+  const bronze = ctx.createRadialGradient(cx,cy,Ri,cx,cy,zero);
+  bronze.addColorStop(0, 'hsl(30,65%,6%)');    // inner edge, darkest
+  bronze.addColorStop(1, 'hsl(20,40%,20%)');    // zero circle, lighter and warmer
+  ctx.fillStyle = bronze;
+  ctx.fill();
+
+  // hour spokes, ticks and labels. Labels are pushed out by the radial half-extent of their
+  // own bounding box, so the gap is measured from the numeral's nearest edge, not its centre
+  // — otherwise the wide ones on the left and right (XVIII, VI) crowd the ring.
+  ctx.font = '13px ' + SERIF;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+
+  // radial half-extent of each numeral's own box, and how far the widest would overrun the
+  // canvas; every label then shifts inward by that much, so the padding stays uniform
+  const half = [];
+  let overrun = 0;
+  for(let k=0;k<24;k++){
+    const th = (k-12)*15*D2R;
+    const m = ctx.measureText(HOUR_LABEL(k));
+    const halfH = ((m.actualBoundingBoxAscent||5) + (m.actualBoundingBoxDescent||0))/2;
+    half[k] = Math.abs(Math.sin(th))*m.width/2 + Math.abs(Math.cos(th))*halfH;
+    overrun = Math.max(overrun, RL + 2*half[k] - (cx - 4));
+  }
+  const rl = RL - Math.max(0, overrun);
+
+  for(let k=0;k<24;k++){
+    const th = (k-12)*15*D2R;
+    const s = Math.sin(th), c = Math.cos(th);
+    const major = (k % 6 === 0);
+    ctx.strokeStyle = major ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx + Ri*s, cy - Ri*c);
+    ctx.lineTo(cx + (Ro + (major?6:3))*s, cy - (Ro + (major?6:3))*c);
+    ctx.stroke();
+    const lr = rl + half[k];
+    ctx.fillStyle = major ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.42)';
+    ctx.fillText(HOUR_LABEL(k), cx + lr*s, cy - lr*c);
+  }
+
+  // ring edges, and the zero-altitude circle the curves cross at rise and set
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(cx,cy,Ri,0, TAU); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx,cy,Ro,0, TAU); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.32)'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(cx,cy,zero,0, TAU); ctx.stroke();
+
+  // one continuous altitude curve per body, faded where it runs below the horizon
+  const mc = altitudeCurve(moonAltAt, top), sc = altitudeCurve(sunAltAt, top);
+  stroke(mc.below, SILVER(MOON_A*FADE), 1.8);
+  stroke(mc.above, SILVER(MOON_A), 1.8);
+  stroke(sc.below, GOLD(SUN_A*FADE), 2.2);
+  stroke(sc.above, GOLD(SUN_A), 2.2);
+
+  // the hand: where we are now, and each body's height on its curve at this instant
+  ctx.strokeStyle = 'rgba(255,255,255,0.34)'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx + Ri*Math.sin(Hnow*D2R), cy - Ri*Math.cos(Hnow*D2R));
+  ctx.lineTo(cx + Ro*Math.sin(Hnow*D2R), cy - Ro*Math.cos(Hnow*D2R));
+  ctx.stroke();
+  for(const [alt, col, rad] of [[moonAlt, SILVER, 6], [sunAlt, GOLD, 8]]){
+    const p = clockXY(Hnow, alt, top);
+    ctx.fillStyle = col(alt >= 0 ? 1 : FADE);
+    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, TAU); ctx.fill();
   }
 }
 
@@ -538,16 +725,18 @@ function resize(){
   canvas.style.width = canvas.style.height = size + 'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
   cx = cy = size/2;
-  R = size*0.43;
+  R  = size*0.303;   // horizon of the sky map
+  Ri = size*0.316;   // clock annulus, inner edge  — solar altitude -top
+  Ro = size*0.425;   // clock annulus, outer edge  — solar altitude +top
+  RL = Ro + size*0.016;   // where the *nearest edge* of an hour numeral sits
 }
 window.addEventListener('resize', resize);
 
-const HOUR_LABEL = h => {
-  const k = ((h % 24) + 24) % 24;                       // solar clock hour
-  if(k === 0) return '12a';
-  if(k === 12) return '12';
-  return k < 12 ? k + 'a' : (k-12) + 'p';
-};
+// Hours as Roman numerals on a 24-hour face: XII at solar noon, XXIV at solar midnight.
+const SERIF = "'Hoefler Text','Baskerville','Palatino','Iowan Old Style',Georgia,serif";
+const ROMAN = ['','I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII',
+               'XIII','XIV','XV','XVI','XVII','XVIII','XIX','XX','XXI','XXII','XXIII','XXIV'];
+const HOUR_LABEL = h => ROMAN[(((h % 24) + 24) % 24) || 24];
 
 function draw(){
   const date = new Date(simMs);
@@ -566,15 +755,12 @@ function draw(){
   ctx.clearRect(0,0,size,size);
 
   // sky disc, tinted by how far the sun is above/below the horizon
-  const t = Math.max(0, Math.min(1, (sunHz.alt + 12)/24));
-  const mix = (a,b) => a.map((v,i)=>Math.round(v + (b[i]-v)*t));
-  const [r0,g0,b0] = mix([9,11,18],[22,42,74]);
-  const [r1,g1,b1] = mix([16,20,32],[36,66,110]);
+  const sky = skyTint(sunHz.alt), t = sky.t;
   const grad = ctx.createRadialGradient(cx,cy,0,cx,cy,R);
-  grad.addColorStop(0, `rgb(${r1},${g1},${b1})`);
-  grad.addColorStop(1, `rgb(${r0},${g0},${b0})`);
+  grad.addColorStop(0, rgb(sky.inner));
+  grad.addColorStop(1, rgb(sky.outer));
   ctx.fillStyle = grad;
-  ctx.beginPath(); ctx.arc(cx,cy,R,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx,cy,R,0, TAU); ctx.fill();
 
   drawStars(lst, 1 - 0.6*t);   // washed out, but not erased, by daylight
 
@@ -582,7 +768,7 @@ function draw(){
   ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
   for(const a of [15,30,45,60,75]){
     const rr = R*Math.sin((90-a)*D2R/2)/Math.SQRT1_2;
-    ctx.beginPath(); ctx.arc(cx,cy,rr,0,7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx,cy,rr,0, TAU); ctx.stroke();
   }
 
   // hour-angle lines (fixed to solar noon: H = 0 is the meridian)
@@ -591,38 +777,32 @@ function draw(){
   for(let h=-12; h<12; h++){
     const H = h*15;
     const noon = (h === 0);
-    const {segs, crossings} = traceCurve(d => altaz(d, H, lat), -90, 90, 240);
+    const {segs} = traceCurve(d => altaz(d, H, lat), -90, 90, 240);
     if(!segs.length) continue;
     stroke(segs, noon ? 'rgba(255,255,255,0.26)' : 'rgba(255,255,255,0.12)', noon ? 1.2 : 1);
-    for(const c of crossings){
-      const th = screenTheta(c.az);
-      const lr = R + 15;
-      ctx.fillStyle = noon ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.3)';
-      ctx.fillText(HOUR_LABEL(12+h), cx + lr*Math.sin(th), cy - lr*Math.cos(th));
-    }
   }
 
   // antipode paths first, so the real bodies' paths sit on top
   const antiSunPath  = traceCurve(H => altaz(-sun.dec,  H, lat), -180, 180, 720);
   const antiMoonPath = traceCurve(H => altaz(-moon.dec, H, lat), -180, 180, 720);
-  stroke(antiMoonPath.segs, 'rgba(108,116,128,0.85)', 1.8, [5,4]);
-  stroke(antiSunPath.segs,  'rgba(150,22,22,0.95)', 1.8, [5,4]);
+  stroke(antiMoonPath.segs, SILVER(MOON_A*FADE), 1.8);
+  stroke(antiSunPath.segs,  GOLD(SUN_A*FADE), 2.2);
 
   // sun & moon diurnal paths (circles of constant declination)
   const sunPath  = traceCurve(H => altaz(sun.dec,  H, lat), -180, 180, 720);
   const moonPath = traceCurve(H => altaz(moon.dec, H, lat), -180, 180, 720);
-  stroke(moonPath.segs, 'rgba(207,216,227,0.55)', 1.8);
-  stroke(sunPath.segs,  'rgba(255,199,74,0.85)', 2.2);
+  stroke(moonPath.segs, SILVER(MOON_A), 1.8);
+  stroke(sunPath.segs,  GOLD(SUN_A), 2.2);
 
   // horizon
   ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(cx,cy,R,0,7); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx,cy,R,0, TAU); ctx.stroke();
 
-  // cardinal points
-  ctx.font = '600 12px ui-sans-serif,system-ui,sans-serif';
-  ctx.fillStyle = 'rgba(255,255,255,0.62)';
-  for(const [name,az] of [['N',0],['NE',45],['E',90],['SE',135],['S',180],['SW',225],['W',270],['NW',315]]){
-    const th = screenTheta(az), lr = R + 32;
+  // cardinal points, tucked just inside the horizon now that the clock owns the outside
+  ctx.font = '12px ' + SERIF;
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  for(const [name,az] of [['N',0],['E',90],['S',180],['W',270]]){
+    const th = screenTheta(az), lr = R - 15;
     ctx.fillText(name, cx + lr*Math.sin(th), cy - lr*Math.cos(th));
   }
 
@@ -632,15 +812,17 @@ function draw(){
     orb(p.x, p.y, R*0.022, '#e8eef6', 'rgba(207,216,227,0.30)');
   } else if(antiMoonHz.alt >= 0){
     const p = project(antiMoonHz.alt, antiMoonHz.az);
-    ring(p.x, p.y, R*0.022, '#8d96a3', 'rgba(108,116,128,0.22)');
+    ring(p.x, p.y, R*0.022, SILVER(FADE), SILVER(0.14));
   }
   if(sunHz.alt >= 0){
     const p = project(sunHz.alt, sunHz.az);
     orb(p.x, p.y, R*0.026, '#ffd45e', 'rgba(255,199,74,0.42)');
   } else if(antiSunHz.alt >= 0){
     const p = project(antiSunHz.alt, antiSunHz.az);
-    ring(p.x, p.y, R*0.026, '#d43a44', 'rgba(192,32,42,0.32)');
+    ring(p.x, p.y, R*0.026, GOLD(FADE), GOLD(0.20));
   }
+
+  drawClock(sun.dec, moon.dec, moon.ra - sun.ra, Hsun, sunHz.alt, moonHz.alt);
 
   updateReadout(date, jd, sun, moon, sunHz, moonHz, Hsun);
   if(document.activeElement !== $('when')) $('when').value = toInput(date);
