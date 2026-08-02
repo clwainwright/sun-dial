@@ -1,8 +1,12 @@
-// Renders the app icons from the same equations the app uses, so the icon is a real
-// (if simplified) sundial: equinox at 37.8N, the sky ring shading from night to day,
-// the bronze below-horizon band, and the sun's altitude curve with the sun on it.
+// Draws icons/icon-32.png — the browser-tab favicon, and only that.
 //
 //   node tools/make-icons.js
+//
+// It's a deliberately simplified sundial built from the same equations the app uses: equinox
+// at 37.8N, the sky ring shading from night to day, the bronze below-horizon band, and the
+// sun's altitude curve with the sun riding on it. At 32 px a real screenshot of the app turns
+// to mush, so the favicon is drawn with thick strokes instead — the home-screen and manifest
+// icons are screenshots and are NOT generated here.
 //
 // No dependencies — PNG is encoded by hand with the built-in zlib.
 
@@ -80,11 +84,10 @@ const STARS   = [[0.09,-0.14],[-0.15,0.05],[0.04,0.16],[-0.06,-0.05],[0.17,0.07]
 
 const H_SUN = -60;                                   // sun sits mid-morning, upper left
 
-// s scales the drawing: 1 for a normal icon, 0.8 to keep a maskable icon's safe zone.
 // px is one output pixel in the same units — the thin features are floored against it so
-// the 32 px favicon doesn't dissolve.
-function sample(u, v, s, px){                        // u,v in -0.5..0.5, y down
-  const Rsky = 0.322*s, Ri = 0.335*s, Ro = 0.455*s;
+// the favicon doesn't dissolve at 32 px.
+function sample(u, v, px){                        // u,v in -0.5..0.5, y down
+  const Rsky = 0.322, Ri = 0.335, Ro = 0.455;
   const zero = (Ri + Ro)/2, halfW = (Ro - Ri)/2;
   const r = Math.hypot(u, v);
   const H = Math.atan2(u, -v)*R2D;                   // 0 at top, clockwise = afternoon
@@ -96,19 +99,19 @@ function sample(u, v, s, px){                        // u,v in -0.5..0.5, y down
     const rho = zero + (alt/TOP)*halfW;
     // radial half-width of the curve, widened where the curve runs steeply
     const slope = (altAt(H + 0.5) - altAt(H - 0.5))/(1.0*D2R)/TOP*halfW/Math.max(r, 1e-6);
-    const w = Math.max(0.0075*s, 1.1*px)*Math.sqrt(1 + slope*slope);
+    const w = Math.max(0.0075, 1.1*px)*Math.sqrt(1 + slope*slope);
     if(Math.abs(r - rho) < w) return GOLD;
     const dSun = Math.hypot(u - (zero + (altAt(H_SUN)/TOP)*halfW)*Math.sin(H_SUN*D2R),
                             v + (zero + (altAt(H_SUN)/TOP)*halfW)*Math.cos(H_SUN*D2R));
-    if(dSun < Math.max(0.030*s, 2.2*px)) return GOLD;
+    if(dSun < Math.max(0.030, 2.2*px)) return GOLD;
     if(r >= zero) return skyOuter(alt);
     return mix(BRONZE0, BRONZE1, (r - Ri)/(zero - Ri));
   }
 
   if(r <= Rsky){                                     // ---- the sky map
-    if(0.009*s > 1.4*px){                            // stars only where they'd read
+    if(0.009 > 1.4*px){                            // stars only where they'd read
       for(const [sx, sy] of STARS){
-        if(Math.hypot(u - sx*s, v - sy*s) < 0.009*s) return [225,232,245];
+        if(Math.hypot(u - sx, v - sy) < 0.009) return [225,232,245];
       }
     }
     const t = r/Rsky;
@@ -117,7 +120,7 @@ function sample(u, v, s, px){                        // u,v in -0.5..0.5, y down
   return BG;
 }
 
-function render(size, s){
+function render(size){
   const SS = 4, buf = Buffer.alloc(size*size*3);
   for(let y=0;y<size;y++){
     for(let x=0;x<size;x++){
@@ -125,7 +128,7 @@ function render(size, s){
       for(let j=0;j<SS;j++) for(let i=0;i<SS;i++){
         const u = (x + (i+0.5)/SS)/size - 0.5;
         const v = (y + (j+0.5)/SS)/size - 0.5;
-        const c = sample(u, v, s, 1/size);
+        const c = sample(u, v, 1/size);
         r += c[0]; g += c[1]; b += c[2];
       }
       const n = SS*SS, o = (y*size + x)*3;
@@ -137,11 +140,7 @@ function render(size, s){
   return encodePNG(size, size, buf);
 }
 
-const dir = path.join(__dirname, '..', 'icons');
-fs.mkdirSync(dir, {recursive: true});
-for(const [name, size, s] of [['icon-32', 32, 1], ['icon-180', 180, 1], ['icon-192', 192, 1],
-                              ['icon-512', 512, 1], ['icon-maskable-512', 512, 0.8]]){
-  const file = path.join(dir, name + '.png');
-  fs.writeFileSync(file, render(size, s));
-  console.log(name.padEnd(20), size + 'x' + size, (fs.statSync(file).size/1024).toFixed(1) + ' KB');
-}
+const SIZE = 32;
+const file = path.join(__dirname, '..', 'icons', `icon-${SIZE}.png`);
+fs.writeFileSync(file, render(SIZE));
+console.log(`wrote ${path.relative(process.cwd(), file)}  ${SIZE}x${SIZE}  ${(fs.statSync(file).size/1024).toFixed(1)} KB`);

@@ -2,7 +2,7 @@
 // calls of its own, so once these files are cached it runs entirely offline.
 //
 // Bump CACHE whenever you change index.html — the old cache is dropped on activate.
-const CACHE = 'sundial-v1';
+const CACHE = 'sundial-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -11,7 +11,7 @@ const ASSETS = [
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/icon-maskable-512.png'
+  './icons/icon-maskable-640.png'
 ];
 
 self.addEventListener('install', e => {

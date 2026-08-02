@@ -50,8 +50,19 @@ serving the old version from cache.
 
 ## Icons
 
-`node tools/make-icons.js` regenerates everything in `icons/`. The script draws the icon
-from the same equations the app uses and encodes the PNGs itself, so it needs no packages.
+`icon-180`, `icon-192` and `icon-512` are screenshots of the app itself — replace them by
+taking new ones. The other two are generated, and neither script needs any packages:
+
+- `node tools/make-icons.js` draws `icon-32.png`, the browser-tab favicon. A screenshot
+  turns to mush at 32 px, so this is a simplified dial with thick strokes, built from the
+  same equations the app uses.
+- `node tools/make-maskable.js` builds `icon-maskable-640.png` from `icon-512.png`. Android
+  crops maskable icons to an arbitrary shape and only guarantees the central 80%, so this
+  grows the canvas to 640 and pastes the 512 artwork in at 1:1 rather than scaling it down —
+  any fractional resample aliases the dial's 1px grid lines badly.
+
+After changing an icon, bump `CACHE` in `sw.js`. iOS captures the home-screen icon at install
+time, so an already-installed app needs to be removed and re-added to pick up a new one.
 
 ## Accuracy
 
