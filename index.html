@@ -173,12 +173,21 @@
       </div>
     </section>
     <section>
-      <h2>Day</h2>
+      <h2>Solar day</h2>
       <div>
         <div class="row"><span class="k">Sunrise</span><span id="d-rise">—</span></div>
         <div class="row"><span class="k">Solar noon</span><span id="d-noon">—</span></div>
         <div class="row"><span class="k">Sunset</span><span id="d-set">—</span></div>
         <div class="row"><span class="k">Day length</span><span id="d-len">—</span></div>
+      </div>
+    </section>
+    <section>
+      <h2>Lunar day</h2>
+      <div class="moon">
+        <div class="row"><span class="k">Moonrise</span><span id="md-rise">—</span></div>
+        <div class="row"><span class="k">Lunar noon</span><span id="md-noon">—</span></div>
+        <div class="row"><span class="k">Moonset</span><span id="md-set">—</span></div>
+        <div class="row"><span class="k">Length</span><span id="md-len">—</span></div>
       </div>
     </section>
     <div class="tz" id="tzname"></div>
@@ -551,6 +560,13 @@ const GOLD   = a => `rgba(255,199,74,${a})`;
 const SILVER = a => `rgba(207,216,227,${a})`;
 const SUN_A = 0.85, MOON_A = 0.60, FADE = 0.4;
 
+// Where a body counts as risen or set — the same threshold for the markers and for the
+// times in the readout, so they can't disagree. Refraction lifts the sun's image by about
+// 34 arcmin and its own semidiameter adds 16 more, so sunset is when its centre is 0.833 deg
+// below the geometric horizon, some four minutes after it looks level with it. For the moon,
+// parallax very nearly cancels the pair, leaving it a shade above: +0.125 deg.
+const SUN_HORIZON = -0.833, MOON_HORIZON = 0.125;
+
 function stroke(segs, style, width, dash){
   ctx.save();
   ctx.strokeStyle = style; ctx.lineWidth = width;
@@ -699,13 +715,14 @@ function altitudeCurve(altAt, top){
   return {above, below};
 }
 
-// dRA is the moon's right ascension minus the sun's. It sets where the moon's curve sits
-// on a clock whose angle is *solar* time: the moon transits at solar hour angle dRA, so the
-// whole moon curve creeps clockwise through the ring once per synodic month — coinciding
-// with the sun's at new moon, and sitting opposite it at full.
-function drawClock(dec, mdec, dRA, Hnow, sunAlt, moonAlt){
+// Each curve is drawn against its own body's hour angle, so both peak at XII: the sun's at
+// solar noon, the moon's at lunar noon. The curves therefore keep the same orientation all
+// month and only change shape with declination. What moves is the moon's marker — it sits at
+// the moon's hour angle, which runs behind the sun's by the elongation, so the two markers
+// coincide at new moon, sit opposite at full, and lap once per synodic month.
+function drawClock(dec, mdec, Hsun, Hmoon, sunAlt, moonAlt){
   const sunAltAt   = H => altaz(dec, H, lat).alt;
-  const moonAltAt  = H => altaz(mdec, H - dRA, lat).alt;
+  const moonAltAt  = H => altaz(mdec, H, lat).alt;
   // The ring spans ±top. Each body's extremes are its transit and its anti-transit, so the
   // largest |altitude| either of them reaches today is the largest of these four, +15%.
   const peaks = [altaz(dec,0,lat).alt, altaz(-dec,0,lat).alt,
@@ -790,15 +807,17 @@ function drawClock(dec, mdec, dRA, Hnow, sunAlt, moonAlt){
   stroke(sc.below, GOLD(SUN_A*FADE), 2.2);
   stroke(sc.above, GOLD(SUN_A), 2.2);
 
-  // the hand: where we are now, and each body's height on its curve at this instant
+  // the hand marks now in solar time, so it runs through the sun's marker
   ctx.strokeStyle = 'rgba(255,255,255,0.34)'; ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(cx + Ri*Math.sin(Hnow*D2R), cy - Ri*Math.cos(Hnow*D2R));
-  ctx.lineTo(cx + Ro*Math.sin(Hnow*D2R), cy - Ro*Math.cos(Hnow*D2R));
+  ctx.moveTo(cx + Ri*Math.sin(Hsun*D2R), cy - Ri*Math.cos(Hsun*D2R));
+  ctx.lineTo(cx + Ro*Math.sin(Hsun*D2R), cy - Ro*Math.cos(Hsun*D2R));
   ctx.stroke();
-  for(const [alt, col, rad] of [[moonAlt, SILVER, 6], [sunAlt, GOLD, 8]]){
-    const p = clockXY(Hnow, alt, top);
-    ctx.fillStyle = col(alt >= 0 ? 1 : FADE);
+  // Each marker sits on its own curve, at its own hour angle — and stays fully opaque even
+  // below the horizon, where the curve it rides is faded and would otherwise swallow it.
+  for(const [H, alt, col, rad] of [[Hmoon, moonAlt, SILVER, 6], [Hsun, sunAlt, GOLD, 8]]){
+    const p = clockXY(H, alt, top);
+    ctx.fillStyle = col(1);
     ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, TAU); ctx.fill();
   }
 }
@@ -916,26 +935,29 @@ function draw(){
     }
   }
 
-  // bodies — solid where they really are, a hollow reflection once they have set
-  if(moonHz.alt >= 0){
-    const p = project(moonHz.alt, moonHz.az);
+  // Bodies — solid where they really are, a hollow reflection once they have set, switching
+  // at the same altitude the readout calls rise and set. Between that threshold and the
+  // geometric horizon the marker rides the rim, which is roughly where refraction holds the
+  // real thing anyway.
+  if(moonHz.alt >= MOON_HORIZON){
+    const p = project(Math.max(0, moonHz.alt), moonHz.az);
     orb(p.x, p.y, R*0.022, '#e8eef6', 'rgba(207,216,227,0.30)');
   } else {
-    const p = project(-moonHz.alt, moonHz.az);
+    const p = project(Math.max(0, -moonHz.alt), moonHz.az);
     ring(p.x, p.y, R*0.022, SILVER(FADE), SILVER(0.14));
   }
-  if(sunHz.alt >= 0){
-    const p = project(sunHz.alt, sunHz.az);
+  if(sunHz.alt >= SUN_HORIZON){
+    const p = project(Math.max(0, sunHz.alt), sunHz.az);
     orb(p.x, p.y, R*0.026, '#ffd45e', 'rgba(255,199,74,0.42)');
   } else {
-    const p = project(-sunHz.alt, sunHz.az);
+    const p = project(Math.max(0, -sunHz.alt), sunHz.az);
     ring(p.x, p.y, R*0.026, GOLD(FADE), GOLD(0.20));
   }
 
-  drawClock(sun.dec, moon.dec, moon.ra - sun.ra, Hsun, sunHz.alt, moonHz.alt);
+  drawClock(sun.dec, moon.dec, Hsun, Hmoon, sunHz.alt, moonHz.alt);
 
   updateCaption(date);
-  updateReadout(date, jd, sun, moon, sunHz, moonHz, Hsun);
+  updateReadout(date, jd, sun, moon, sunHz, moonHz, Hsun, Hmoon);
   if(document.activeElement !== $('when')) $('when').value = toInput(date);
 }
 
@@ -961,7 +983,134 @@ function hoursToClock(ms){
 const PHASES = ['New','Waxing crescent','First quarter','Waxing gibbous',
                 'Full','Waning gibbous','Last quarter','Waning crescent'];
 
-function updateReadout(date, jd, sun, moon, sunHz, moonHz, Hsun){
+// A body's altitude and hour angle at an arbitrary instant, ephemeris re-evaluated — the
+// point being that declination is not held fixed. The moon's moves up to ~5 deg/day, which
+// is worth minutes at the horizon.
+function stateAt(ms, posFn){
+  const jd = jdFromMs(ms), p = posFn(jd);
+  const H = wrap180(norm360(gmst(jd) + lon) - p.ra);
+  return {H, dec: p.dec, alt: altaz(p.dec, H, lat).alt, jd};
+}
+
+// Transit: Newton on H(t) = 0. H sweeps ~15 deg/h and is very nearly linear, so the first
+// step lands within seconds and the rest is polish.
+function solveTransit(ms, posFn){
+  let t = ms;
+  for(let i=0;i<3;i++){
+    const s = stateAt(t, posFn);
+    t -= (s.H/hourRate(s.jd, posFn))*3600e3;
+  }
+  return t;
+}
+
+// Horizon crossing inside a bracket the caller guarantees: alt(tBelow) <= h0 <= alt(tAbove).
+// Newton with a central-difference slope, seeded by interpolating the bracket, gets there in
+// one or two steps. Anything it can't polish — a shallow grazing approach where the curve is
+// nearly flat — falls back to bisecting the bracket, which cannot miss.
+function crossing(tBelow, tAbove, posFn, h0){
+  const aB = stateAt(tBelow, posFn).alt, aA = stateAt(tAbove, posFn).alt;
+  const min = Math.min(tBelow, tAbove), max = Math.max(tBelow, tAbove);
+  let t = tBelow + (tAbove - tBelow)*(h0 - aB)/(aA - aB);
+  for(let i=0;i<4;i++){
+    const a = stateAt(t, posFn).alt;
+    const slope = (stateAt(t + 30000, posFn).alt - stateAt(t - 30000, posFn).alt)/60000;
+    if(!isFinite(slope) || Math.abs(slope) < 1e-12) break;
+    const step = (h0 - a)/slope, next = t + step;
+    if(next < min || next > max) break;              // wandered out of the bracket
+    t = next;
+    if(Math.abs(step) < 500) break;                  // half a second: done
+  }
+  // Accept only if the residual is worth less than a second *of time*. Near the poles a body
+  // can crawl along the horizon at a fraction of a degree per hour, where a residual that
+  // looks tiny in altitude is minutes of clock — those cases go to bisection instead.
+  const a = stateAt(t, posFn).alt;
+  const slope = (stateAt(t + 30000, posFn).alt - stateAt(t - 30000, posFn).alt)/60000;
+  if(Math.abs(slope) > 1e-12 && Math.abs((h0 - a)/slope) < 1000) return t;
+  let lo = tBelow, hi = tAbove;
+  for(let i=0;i<40;i++){
+    const m = (lo + hi)/2;
+    (stateAt(m, posFn).alt < h0) ? lo = m : hi = m;
+  }
+  return (lo + hi)/2;
+}
+
+// First horizon crossing after `from` (dir +1) or before it (dir -1), or null if there is
+// none within the window. A coarse walk brackets it and the solver above finishes the job;
+// five minutes is a short enough step not to stride over a brief grazing appearance at high
+// latitude, which is the only way a crossing pair can be close together.
+function nextCrossing(from, dir, posFn, h0, window){
+  const STEP = 5*60e3;
+  let t0 = from, a0 = stateAt(t0, posFn).alt - h0;
+  for(let d = 0; d < window; d += STEP){
+    const t1 = t0 + dir*STEP, a1 = stateAt(t1, posFn).alt - h0;
+    if((a0 <= 0) !== (a1 <= 0)){
+      const [tB, tA] = a0 <= 0 ? [t0, t1] : [t1, t0];
+      return crossing(tB, tA, posFn, h0);
+    }
+    t0 = t1; a0 = a1;
+  }
+  return null;
+}
+
+// Rise and set are the two crossings that bracket *now*, so the pair always straddles the
+// present moment: up now means the rise behind us and the set ahead; down now means the set
+// behind us and the rise ahead. Each therefore jumps a day at the moment the other occurs.
+// Transit and length describe the daylit (or moonlit) spell that the displayed rise opens —
+// at night that is the one still to come, matching the rise being shown.
+const SEARCH = 50*3600e3;                        // just over two lunar days
+function solveRiseSet(posFn, horizon, never, always){
+  const up = stateAt(simMs, posFn).alt >= horizon;
+  const ahead  = nextCrossing(simMs, +1, posFn, horizon, SEARCH);
+  const behind = nextCrossing(simMs, -1, posFn, horizon, SEARCH);
+  const out = {noon: '—', rise: '—', set: '—', len: ''};
+
+  if(ahead === null && behind === null){         // no horizon crossing either way
+    out.len = up ? always : never;
+    out.noon = hoursToClock(solveTransit(simMs, posFn));
+    return {out, from: simMs - 3*3600e3, to: simMs + 3*3600e3};
+  }
+
+  const rise = up ? behind : ahead;
+  const set  = up ? ahead  : behind;
+  if(rise !== null) out.rise = hoursToClock(rise);
+  if(set  !== null) out.set  = hoursToClock(set);
+
+  if(rise !== null){
+    out.noon = hoursToClock(solveTransit(rise, posFn));
+    // the set that closes the spell this rise opens: ahead of us if we are already in it
+    const ends = up ? set : nextCrossing(rise + 60e3, +1, posFn, horizon, SEARCH);
+    if(ends !== null){
+      const hrs = (ends - rise)/3600e3;
+      out.len = `${Math.floor(hrs)}h ${pad(Math.round(hrs%1*60))}m`;
+    }
+  } else if(set !== null){
+    out.noon = hoursToClock(solveTransit(set, posFn));
+  }
+  return {out, from: behind ?? simMs - 3*3600e3, to: ahead ?? simMs + 3*3600e3};
+}
+
+// The answers only change when now crosses one of the events bracketing it, so they are held
+// until then rather than re-solved sixty times a second.
+const rsCache = new Map();
+function riseSet(posFn, horizon, never, always){
+  const c = rsCache.get(posFn);
+  if(c && c.lat === lat && c.lon === lon && simMs > c.from && simMs < c.to) return c.out;
+  const r = solveRiseSet(posFn, horizon, never, always);
+  rsCache.set(posFn, {lat, lon, from: r.from, to: r.to, out: r.out});
+  return r.out;
+}
+
+// How fast a body's hour angle advances: the sidereal 15.041 deg/h less the body's own
+// eastward motion against the stars. That comes to 15.0 deg/h for the sun — which is what
+// makes a solar day 24h — and about 14.5 for the moon, whose day runs to some 24h50m.
+// Measured rather than assumed, since both vary: the moon's speed by a few percent around
+// its orbit, the sun's with the equation of time.
+function hourRate(jd, posFn){
+  const H = j => norm360(gmst(j) + lon) - posFn(j).ra;
+  return wrap180(H(jd + 1/24) - H(jd));
+}
+
+function updateReadout(date, jd, sun, moon, sunHz, moonHz, Hsun, Hmoon){
   $('s-alt').textContent = fmtDeg(sunHz.alt);
   $('s-az').textContent  = fmtDeg(sunHz.az);
   $('s-dec').textContent = fmtDeg(sun.dec);
@@ -976,21 +1125,17 @@ function updateReadout(date, jd, sun, moon, sunHz, moonHz, Hsun){
   $('m-phase').textContent = PHASES[Math.round(elong/45) % 8];
   $('m-illum').textContent = Math.round((1 - Math.cos(elong*D2R))/2*100) + '%';
 
-  // transit & rise/set for today's declination (sidereal rate: 15.041°/h)
-  const transitMs = simMs - (Hsun/15.041)*3600e3;
-  $('d-noon').textContent = hoursToClock(transitMs);
-  const cosH0 = (Math.sin(-0.833*D2R) - Math.sin(lat*D2R)*Math.sin(sun.dec*D2R))
-              / (Math.cos(lat*D2R)*Math.cos(sun.dec*D2R));
-  if(cosH0 >= 1){ $('d-rise').textContent = $('d-set').textContent = '—'; $('d-len').textContent = 'polar night'; }
-  else if(cosH0 <= -1){ $('d-rise').textContent = $('d-set').textContent = '—'; $('d-len').textContent = 'midnight sun'; }
-  else {
-    const H0 = Math.acos(cosH0)*R2D;
-    const half = (H0/15.041)*3600e3;
-    $('d-rise').textContent = hoursToClock(transitMs - half);
-    $('d-set').textContent  = hoursToClock(transitMs + half);
-    const hrs = 2*H0/15.041;
-    $('d-len').textContent = `${Math.floor(hrs)}h ${pad(Math.round(hrs%1*60))}m`;
-  }
+  const day = riseSet(sunPos, SUN_HORIZON, 'polar night', 'midnight sun');
+  $('d-rise').textContent = day.rise;
+  $('d-noon').textContent = day.noon;
+  $('d-set').textContent  = day.set;
+  $('d-len').textContent  = day.len;
+
+  const lun = riseSet(moonPos, MOON_HORIZON, 'never rises', 'always up');
+  $('md-rise').textContent = lun.rise;
+  $('md-noon').textContent = lun.noon;
+  $('md-set').textContent  = lun.set;
+  $('md-len').textContent  = lun.len;
 }
 
 // ---------------------------------------------------------------- loop
